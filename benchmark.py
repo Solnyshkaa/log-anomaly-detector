@@ -24,13 +24,17 @@ def hdfs_features(log_path, labels_path):
 
     counts = {}
     with open(log_path, encoding="utf-8", errors="replace") as log:
-        for line in log:
+        for line_number, line in enumerate(log, start=1):
+            if line_number % 500_000 == 0:
+                print(f"Processed {line_number:,} log lines", flush=True)
             fields = line.split(maxsplit=5)
             if len(fields) < 6:
                 continue
             ids = set(BLOCK.findall(fields[5]))
             level = LEVEL_INDEX.get(fields[3])
-            for block in ids.intersection(labels):
+            for block in ids:
+                if block not in labels:
+                    continue
                 vector = counts.setdefault(block, [0, 0, 0, 0])
                 vector[0] += 1
                 if level is not None:
