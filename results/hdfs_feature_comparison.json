@@ -1,0 +1,72 @@
+{
+  "experiment": "Exploratory feature comparison",
+  "random_state": 42,
+  "target_validation_alert_rate": 0.05,
+  "basic_features": [
+    "lines",
+    "info",
+    "warnings",
+    "errors"
+  ],
+  "extended_features": [
+    "lines",
+    "info",
+    "warnings",
+    "errors",
+    "exception_messages",
+    "failure_messages",
+    "timeout_messages",
+    "received_messages",
+    "deleted_messages",
+    "unique_components"
+  ],
+  "train_normal": 334933,
+  "validation_normal": 111645,
+  "test_normal": 111645,
+  "test_anomaly": 16838,
+  "labels_without_log_records": 0,
+  "models": {
+    "isolation_forest_basic": {
+      "precision": 0.5440832553788587,
+      "recall": 0.2763392326879677,
+      "f1": 0.3665222528554549,
+      "average_precision": 0.3835706795276666,
+      "threshold": 0.6230029131314763,
+      "validation_alert_rate": 0.03516503202113843,
+      "confusion_matrix_TN_FP_FN_TP": [
+        107746,
+        3899,
+        12185,
+        4653
+      ]
+    },
+    "isolation_forest_extended": {
+      "precision": 0.5343453919035315,
+      "recall": 0.2947499703052619,
+      "f1": 0.37992804103192224,
+      "average_precision": 0.41884652669411215,
+      "threshold": 0.5991387588885443,
+      "validation_alert_rate": 0.03926732052487796,
+      "confusion_matrix_TN_FP_FN_TP": [
+        107320,
+        4325,
+        11875,
+        4963
+      ]
+    },
+    "warning_error_count": {
+      "precision": 0.1434434639852247,
+      "recall": 0.04151324385318921,
+      "f1": 0.06439132237114827,
+      "average_precision": 0.16825147707261776,
+      "threshold": 3.0,
+      "validation_alert_rate": 0.03736844462358368,
+      "confusion_matrix_TN_FP_FN_TP": [
+        107471,
+        4174,
+        16139,
+        699
+      ]
+    }
+  }
+}
