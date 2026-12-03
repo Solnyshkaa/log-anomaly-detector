@@ -1,5 +1,9 @@
+"""Exploratory HDFS comparison on a bounded sample of blocks."""
+
 import csv
+import random
 import re
+import time
 
 import pandas as pd
 from sklearn.metrics import (
@@ -14,19 +18,11 @@ from detector import fit, score
 
 BLOCK = re.compile(r"\bblk_-?\d+\b")
 LEVEL_INDEX = {"INFO": 1, "WARN": 2, "ERROR": 3, "FATAL": 3}
+FEATURES = ["lines", "info", "warnings", "errors"]
 
-BASIC_FEATURES = ["lines", "info", "warnings", "errors"]
-
-MESSAGE_PATTERNS = {
-    "exception_messages": re.compile(r"\bexception\b", re.IGNORECASE),
-    "failure_messages": re.compile(r"\b(?:failed|failure)\b", re.IGNORECASE),
-    "timeout_messages": re.compile(r"\b(?:timeout|timed out)\b", re.IGNORECASE),
-    "received_messages": re.compile(r"\breceived\b", re.IGNORECASE),
-    "deleted_messages": re.compile(r"\b(?:deleted|deleting)\b", re.IGNORECASE),
-}
-
-COUNT_FEATURES = BASIC_FEATURES + list(MESSAGE_PATTERNS)
-EXTENDED_FEATURES = COUNT_FEATURES + ["unique_components"]
+RANDOM_STATE = 42
+MAX_BLOCKS = 5000
+RULE_MIN_COUNT = 3
 
 
 def hdfs_features(log_path, labels_path):
@@ -44,153 +40,212 @@ def hdfs_features(log_path, labels_path):
 
             labels[block] = int(label == "anomaly")
 
+    total_labels = len(labels)
+
+    if total_labels > MAX_BLOCKS:
+        generator = random.Random(RANDOM_STATE)
+        selected = generator.sample(sorted(labels), MAX_BLOCKS)
+        labels = {block: labels[block] for block in selected}
+
+    print(
+        f"Selected {len(labels):,} of {total_labels:,} labeled blocks",
+        flush=True,
+    )
+
     counts = {}
-    components = {}
 
     with open(log_path, encoding="utf-8", errors="replace") as log:
         for line_number, line in enumerate(log, start=1):
             if line_number % 500_000 == 0:
-                print(f"Processed {line_number:,} log lines", flush=True)
+                print(
+                    f"Processed {line_number:,} log lines",
+                    flush=True,
+                )
 
             fields = line.split(maxsplit=5)
+
             if len(fields) < 6:
                 continue
 
             block_ids = set(BLOCK.findall(fields[5]))
-            if not block_ids:
-                continue
-
             level = LEVEL_INDEX.get(fields[3])
-            component = fields[4].rstrip(":")
-            message = fields[5]
-
-            message_flags = [
-                int(pattern.search(message) is not None)
-                for pattern in MESSAGE_PATTERNS.values()
-            ]
 
             for block in block_ids:
                 if block not in labels:
                     continue
 
-                if block not in counts:
-                    counts[block] = [0] * len(COUNT_FEATURES)
-                    components[block] = set()
-
-                vector = counts[block]
+                vector = counts.setdefault(block, [0, 0, 0, 0])
                 vector[0] += 1
 
                 if level is not None:
                     vector[level] += 1
 
-                for position, flag in enumerate(message_flags, start=4):
-                    vector[position] += flag
-
-                components[block].add(component)
-
     if not counts:
-        raise ValueError("No labeled block IDs matched the HDFS log")
-
-    for block, vector in counts.items():
-        vector.append(len(components[block]))
+        raise ValueError("No selected block IDs matched the HDFS log")
 
     frame = pd.DataFrame.from_dict(
         counts,
         orient="index",
-        columns=EXTENDED_FEATURES,
+        columns=FEATURES,
     ).sort_index()
 
-    target = pd.Series(labels).reindex(frame.index)
+    target = pd.Series(labels).reindex(frame.index).astype(int)
 
-    print(f"Prepared {len(frame):,} labeled blocks", flush=True)
-    return frame, target, len(labels) - len(counts)
+    print(f"Prepared {len(frame):,} blocks", flush=True)
+
+    metadata = {
+        "total_dataset_labels": total_labels,
+        "selected_labels": len(labels),
+        "selected_labels_without_log_records": len(labels) - len(frame),
+    }
+
+    return frame, target, metadata
+
+
+def calculate_metrics(truth, scores, threshold):
+    predictions = scores.gt(threshold)
+
+    precision, recall, f1, _ = precision_recall_fscore_support(
+        truth,
+        predictions,
+        average="binary",
+        zero_division=0,
+    )
+
+    tn, fp, fn, tp = confusion_matrix(
+        truth,
+        predictions,
+        labels=[0, 1],
+    ).ravel()
+
+    return {
+        "precision": float(precision),
+        "recall": float(recall),
+        "f1": float(f1),
+        "false_positive_rate": float(fp / (fp + tn)),
+        "average_precision": float(
+            average_precision_score(truth, scores)
+        ),
+        "threshold": float(threshold),
+        "confusion_matrix_TN_FP_FN_TP": [
+            int(tn), int(fp), int(fn), int(tp)
+        ],
+    }
 
 
 def evaluate(log_path, labels_path, alert_rate):
-    features, labels, unmatched = hdfs_features(log_path, labels_path)
+    if not 0 < alert_rate < 0.5:
+        raise ValueError("Alert rate must be between 0 and 0.5")
+
+    preparation_start = time.perf_counter()
+    features, labels, metadata = hdfs_features(log_path, labels_path)
+    preparation_seconds = time.perf_counter() - preparation_start
 
     normal = features.loc[labels.eq(0)]
     anomalies = features.loc[labels.eq(1)]
 
-    if len(normal) < 30 or anomalies.empty:
+    if len(normal) < 50 or anomalies.empty:
         raise ValueError(
-            "Benchmark requires at least 30 normal blocks and one anomaly"
+            "The sample requires at least 50 normal blocks "
+            "and one anomalous block"
         )
 
     train, remaining = train_test_split(
-        normal, test_size=0.4, random_state=42
+        normal,
+        test_size=0.4,
+        random_state=RANDOM_STATE,
     )
+
     validation, test_normal = train_test_split(
-        remaining, test_size=0.5, random_state=42
+        remaining,
+        test_size=0.5,
+        random_state=RANDOM_STATE,
     )
 
     test = pd.concat([test_normal, anomalies])
     truth = labels.reindex(test.index)
 
-    score_sets = []
-
-    for name, columns in [
-        ("isolation_forest_basic", BASIC_FEATURES),
-        ("isolation_forest_extended", EXTENDED_FEATURES),
-    ]:
-        print(f"Training {name}", flush=True)
-        model = fit(train[columns])
-
-        score_sets.append(
-            (
-                name,
-                score(model, validation[columns]),
-                score(model, test[columns]),
-            )
-        )
-
-    score_sets.append(
-        (
-            "warning_error_count",
-            validation["warnings"] + validation["errors"],
-            test["warnings"] + test["errors"],
-        )
-    )
-
     results = {}
 
-    for name, valid_scores, test_scores in score_sets:
+    for method in ("isolation_forest", "lof"):
+        print(f"Training {method}", flush=True)
+
+        started = time.perf_counter()
+        model = fit(train, method=method)
+        fit_seconds = time.perf_counter() - started
+
+        started = time.perf_counter()
+        valid_scores = score(model, validation)
+        calibration_seconds = time.perf_counter() - started
+
         threshold = float(valid_scores.quantile(1 - alert_rate))
-        predictions = test_scores.gt(threshold)
 
-        precision, recall, f1, _ = precision_recall_fscore_support(
-            truth,
-            predictions,
-            average="binary",
-            zero_division=0,
-        )
+        started = time.perf_counter()
+        test_scores = score(model, test)
+        test_score_seconds = time.perf_counter() - started
 
-        results[name] = {
-            "precision": float(precision),
-            "recall": float(recall),
-            "f1": float(f1),
-            "average_precision": float(
-                average_precision_score(truth, test_scores)
-            ),
-            "threshold": threshold,
+        metrics = calculate_metrics(truth, test_scores, threshold)
+
+        metrics.update({
             "validation_alert_rate": float(
                 valid_scores.gt(threshold).mean()
             ),
-            "confusion_matrix_TN_FP_FN_TP": confusion_matrix(
-                truth, predictions, labels=[0, 1]
-            ).ravel().tolist(),
-        }
+            "fit_seconds": fit_seconds,
+            "calibration_score_seconds": calibration_seconds,
+            "test_score_seconds": test_score_seconds,
+        })
+
+        results[method] = metrics
+
+    print("Evaluating fixed warning/error rule", flush=True)
+
+    started = time.perf_counter()
+    rule_scores = test["warnings"] + test["errors"]
+    rule_predictions = rule_scores.ge(RULE_MIN_COUNT)
+    rule_seconds = time.perf_counter() - started
+
+    # Integer counts >= 3 are equivalent to scores > 2.
+    rule_metrics = calculate_metrics(
+        truth,
+        rule_scores,
+        RULE_MIN_COUNT - 1,
+    )
+
+    rule_metrics.update({
+        "rule": "warnings + errors >= 3 per block",
+        "minimum_count": RULE_MIN_COUNT,
+        "threshold_selection": "Fixed before this comparison",
+        "rule_evaluation_seconds": rule_seconds,
+        "alert_count": int(rule_predictions.sum()),
+    })
+
+    results["fixed_warning_error_rule"] = rule_metrics
 
     return {
-        "experiment": "Exploratory feature comparison",
-        "random_state": 42,
+        "experiment": "Exploratory bounded HDFS method comparison",
+        "random_state": RANDOM_STATE,
+        "maximum_selected_blocks": MAX_BLOCKS,
+        "features": FEATURES,
+        "sampling": "Uniform random sample of labeled block IDs",
+        "split": (
+            "Normal blocks: 60% training, 20% validation, 20% test. "
+            "All matched sampled anomalous blocks are used for testing."
+        ),
+        "limitations": [
+            "Exploratory results; this is not an untouched final test.",
+            "Random block splitting does not evaluate future periods.",
+            "A log line can mention blocks assigned to different splits.",
+            "Test anomaly prevalence differs from the sampled dataset.",
+            "Method timing excludes shared log feature preparation.",
+            "Memory is not measured by this script.",
+        ],
         "target_validation_alert_rate": alert_rate,
-        "basic_features": BASIC_FEATURES,
-        "extended_features": EXTENDED_FEATURES,
+        "feature_preparation_seconds": preparation_seconds,
+        **metadata,
         "train_normal": len(train),
         "validation_normal": len(validation),
         "test_normal": len(test_normal),
         "test_anomaly": len(anomalies),
-        "labels_without_log_records": unmatched,
+        "test_anomaly_fraction": float(truth.mean()),
         "models": results,
     }
