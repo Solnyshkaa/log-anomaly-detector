@@ -1,0 +1,2 @@
+window_utc,events,warnings,errors,failed_auth,anomaly_score,threshold,ml_alert,auth_alert,is_anomaly,method
+2026-12-03 19:10:00+00:00,115,0,100,0,0.7824214883533627,0.729650174461327,True,False,True,isolation_forest
