@@ -1,0 +1,95 @@
+{
+  "experiment": "Exploratory bounded HDFS method comparison",
+  "random_state": 2026,
+  "maximum_selected_blocks": 5000,
+  "features": [
+    "lines",
+    "info",
+    "warnings",
+    "errors"
+  ],
+  "sampling": "Uniform random sample of labeled block IDs",
+  "split": "Normal blocks: 60% training, 20% validation, 20% test. All matched sampled anomalous blocks are used for testing.",
+  "limitations": [
+    "Exploratory results; this is not an untouched final test.",
+    "Random block splitting does not evaluate future periods.",
+    "A log line can mention blocks assigned to different splits.",
+    "Test anomaly prevalence differs from the sampled dataset.",
+    "Method timing excludes shared log feature preparation.",
+    "Memory is not measured by this script."
+  ],
+  "target_validation_alert_rate": 0.05,
+  "feature_preparation_seconds": 13.143428105999192,
+  "total_dataset_labels": 575061,
+  "selected_labels": 5000,
+  "selected_labels_without_log_records": 0,
+  "train_normal": 2919,
+  "validation_normal": 973,
+  "test_normal": 974,
+  "test_anomaly": 134,
+  "test_anomaly_fraction": 0.12093862815884476,
+  "models": {
+    "isolation_forest": {
+      "precision": 0.5540540540540541,
+      "recall": 0.30597014925373134,
+      "f1": 0.3942307692307692,
+      "false_positive_rate": 0.033880903490759756,
+      "average_precision": 0.35115233650128297,
+      "threshold": 0.6252991156876389,
+      "confusion_matrix_TN_FP_FN_TP": [
+        941,
+        33,
+        93,
+        41
+      ],
+      "validation_alert_rate": 0.041109969167523124,
+      "fit_seconds": 0.07672066899976926,
+      "calibration_score_seconds": 0.009638329000154044,
+      "test_score_seconds": 0.007945485995151103
+    },
+    "lof": {
+      "precision": 0.803680981595092,
+      "recall": 0.9776119402985075,
+      "f1": 0.8821548821548821,
+      "false_positive_rate": 0.03285420944558522,
+      "average_precision": 0.9360987254174338,
+      "threshold": 1.0,
+      "confusion_matrix_TN_FP_FN_TP": [
+        942,
+        32,
+        3,
+        131
+      ],
+      "validation_alert_rate": 0.040082219938335044,
+      "fit_seconds": 0.022284404003585223,
+      "calibration_score_seconds": 0.005781136002042331,
+      "test_score_seconds": 0.0050541580058052205
+    },
+    "fixed_warning_error_rule": {
+      "precision": 0.2702702702702703,
+      "recall": 0.14925373134328357,
+      "f1": 0.19230769230769232,
+      "false_positive_rate": 0.055441478439425054,
+      "average_precision": 0.16824371507790986,
+      "threshold": 2.0,
+      "confusion_matrix_TN_FP_FN_TP": [
+        920,
+        54,
+        114,
+        20
+      ],
+      "rule": "warnings + errors >= 3 per block",
+      "minimum_count": 3,
+      "threshold_selection": "Fixed before this comparison",
+      "rule_evaluation_seconds": 0.00027061499713454396,
+      "alert_count": 74
+    }
+  },
+  "repetition_notes": [
+    "The seed controls block sampling and normal-block splitting.",
+    "Isolation Forest retains its fixed internal random_state=42.",
+    "Samples can overlap; these are not independent datasets.",
+    "Cached preparation time measures cache loading when reused.",
+    "Results remain exploratory, not a final independent test."
+  ]
+}
