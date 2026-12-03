@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import streamlit as st
 
 from main import analyze
-
+from history import save_analysis, load_history
 
 st.set_page_config(
     page_title="Log Anomaly Detector",
@@ -84,6 +84,11 @@ if submitted:
                 ]
 
                 st.session_state["analysis_result"] = report
+                save_analysis(
+                    reference_file.name,
+                    monitoring_file.name,
+                    report,
+                )
 
         except (OSError, ValueError, KeyError) as error:
             st.error(f"Analysis failed: {error}")
@@ -133,3 +138,17 @@ if "analysis_result" in st.session_state:
             "the threshold or it contains at least five recorded failed "
             "SSH authentication events."
         )
+
+st.divider()
+st.subheader("Analysis history")
+st.caption("The latest 100 successful analyses. Times are shown in UTC.")
+
+try:
+    history = load_history()
+
+    if history.empty:
+        st.info("No saved analyses yet.")
+    else:
+        st.dataframe(history, use_container_width=True)
+except Exception:
+    st.error("Could not load analysis history.")
