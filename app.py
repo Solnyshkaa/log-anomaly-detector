@@ -123,6 +123,18 @@ def display_timeline(report):
 
 
 def display_report(report, records):
+    method = (
+        report["method"].iloc[0]
+        if "method" in report.columns
+        else "isolation_forest"
+    )
+
+    method_name = {
+        "isolation_forest": "Isolation Forest",
+        "lof": "Local Outlier Factor",
+    }.get(method, method)
+
+    st.caption(f"Detection method: {method_name}")
     first, second, third = st.columns(3)
     first.metric("Analyzed windows", len(report))
     second.metric("Windows with alerts", int(report["is_anomaly"].sum()))
@@ -314,6 +326,15 @@ with st.form("analysis_form"):
             "Monitoring logs", type=["jsonl"]
         )
 
+    selected_method = st.selectbox(
+        "Detection method",
+        options=["isolation_forest", "lof"],
+        format_func=lambda value: {
+            "isolation_forest": "Isolation Forest",
+            "lof": "Local Outlier Factor",
+        }[value],
+    )
+
     submitted = st.form_submit_button(
         "Analyze logs",
         type="primary",
@@ -340,6 +361,7 @@ if submitted:
                         reference=reference_path,
                         input=monitoring_path,
                         alert_rate=0.05,
+                        method=selected_method,
                     )
 
                     report = analyze(args)
@@ -460,9 +482,11 @@ if "analysis_result" in st.session_state:
 
 with st.expander("How the analysis works"):
     st.write(
-        "Isolation Forest learns from the first 80% of reference "
+        "The selected model learns from the first 80% of reference "
         "windows. The remaining 20% select a threshold with a target "
-        "calibration alert rate of 5%. The actual rate can differ."
+        "calibration alert rate of 5%. The actual rate can differ. "
+        "LOF uses feature scaling fitted only on the training windows. "
+        "Scores from different methods are not directly comparable."
     )
     st.write(
         "A window triggers an alert when its score exceeds the threshold "
