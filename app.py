@@ -1,4 +1,4 @@
-"""Web dashboard for Ubuntu journal anomaly detection."""
+"""Dashboard for journal anomaly detection and log investigation."""
 
 import sqlite3
 from datetime import timedelta
@@ -11,30 +11,32 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from history import load_history, load_report, save_analysis
+from features import journal_records
+from history import (
+    load_history,
+    load_records,
+    load_report,
+    save_analysis,
+)
 from main import analyze
 
 
-def display_report(report):
-    first, second, third = st.columns(3)
+def parse_records(csv_text):
+    if csv_text is None:
+        return None
 
-    first.metric("Analyzed windows", len(report))
-    second.metric(
-        "Windows with alerts",
-        int(report["is_anomaly"].sum()),
-    )
-    third.metric(
-        "Recorded failed authentications",
-        int(report["failed_auth"].sum()),
+    records = pd.read_csv(
+        StringIO(csv_text),
+        keep_default_na=False,
     )
 
-    st.caption(
-        "Each row represents one populated five-minute interval. "
-        "An alert indicates unusual activity, not a confirmed attack."
-    )
+    for column in ("timestamp_utc", "window_utc"):
+        records[column] = pd.to_datetime(records[column], utc=True)
 
-    st.subheader("Activity timeline")
+    return records
 
+
+def display_timeline(report):
     fig = go.Figure()
 
     fig.add_trace(go.Scatter(
@@ -43,7 +45,7 @@ def display_report(report):
         mode="lines+markers",
         name="Anomaly score",
         line=dict(color="#2563EB", width=3),
-        marker=dict(size=9),
+        marker=dict(size=8),
         hovertemplate=(
             "%{x|%d %b %Y, %H:%M} UTC"
             "<br>Score: %{y:.6f}<extra></extra>"
@@ -60,75 +62,45 @@ def display_report(report):
         annotation_position="top left",
     )
 
-    unusual = report.loc[report["ml_alert"]]
+    for column, name, color, symbol in [
+        ("ml_alert", "ML alert", "#E11D48", "circle"),
+        (
+            "auth_alert",
+            "Authentication alert",
+            "#7C3AED",
+            "diamond-open",
+        ),
+    ]:
+        selected = report.loc[report[column]]
 
-    fig.add_trace(go.Scatter(
-        x=unusual.index,
-        y=unusual["anomaly_score"],
-        mode="markers",
-        name="ML alert",
-        marker=dict(
-            color="#E11D48",
-            size=13,
-            line=dict(color="white", width=2),
-        ),
-        hovertemplate=(
-            "%{x|%d %b %Y, %H:%M} UTC"
-            "<br>ML alert"
-            "<br>Score: %{y:.6f}<extra></extra>"
-        ),
-    ))
-    authentication_alerts = report.loc[report["auth_alert"]]
+        fig.add_trace(go.Scatter(
+            x=selected.index,
+            y=selected["anomaly_score"],
+            mode="markers",
+            name=name,
+            marker=dict(
+                color=color,
+                symbol=symbol,
+                size=14,
+                line=dict(width=2),
+            ),
+            hovertemplate=(
+                "%{x|%d %b %Y, %H:%M} UTC"
+                "<br>Score: %{y:.6f}<extra>%{fullData.name}</extra>"
+            ),
+        ))
 
-    fig.add_trace(go.Scatter(
-        x=authentication_alerts.index,
-        y=authentication_alerts["anomaly_score"],
-        mode="markers",
-        name="Authentication alert",
-        marker=dict(
-            symbol="diamond-open",
-            color="#7C3AED",
-            size=17,
-            line=dict(width=3),
-        ),
-        customdata=authentication_alerts[["failed_auth"]].to_numpy(),
-        hovertemplate=(
-            "%{x|%d %b %Y, %H:%M} UTC"
-            "<br>Authentication alert"
-            "<br>Failed authentication events: %{customdata[0]}"
-            "<br>Model score: %{y:.6f}<extra></extra>"
-        ),
-    ))
-
-    upper = max(
-        float(report["anomaly_score"].max()),
-        threshold,
-    )
+    upper = max(float(report["anomaly_score"].max()), threshold)
 
     fig.update_layout(
         height=420,
         margin=dict(l=20, r=20, t=45, b=20),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        legend=dict(
-            orientation="h",
-            yanchor="bottom",
-            y=1.08,
-            x=0,
-        ),
+        legend=dict(orientation="h", y=1.15, x=0),
         xaxis_title="Window start (UTC)",
         yaxis_title="Anomaly score",
         yaxis_range=[0, upper + 0.08],
-        hovermode="closest",
     )
-
-    fig.update_xaxes(
-        tickformat="%H:%M",
-        showgrid=False,
-    )
-    fig.update_yaxes(
-        gridcolor="rgba(148,163,184,0.2)",
-    )
+    fig.update_xaxes(tickformat="%H:%M", showgrid=False)
 
     if len(report) == 1:
         moment = report.index[0]
@@ -140,28 +112,114 @@ def display_report(report):
     st.plotly_chart(
         fig,
         use_container_width=True,
-        config={
-            "displaylogo": False,
-            "scrollZoom": True,
-        },
+        config={"displaylogo": False, "scrollZoom": True},
     )
+
     st.caption(
         "Red circles indicate model alerts. Purple diamonds indicate "
         "authentication rule alerts, plotted at the model score. "
         "The dashed threshold applies only to model alerts."
     )
 
+
+def display_report(report, records):
+    first, second, third = st.columns(3)
+    first.metric("Analyzed windows", len(report))
+    second.metric("Windows with alerts", int(report["is_anomaly"].sum()))
+    third.metric(
+        "Recorded failed authentications",
+        int(report["failed_auth"].sum()),
+    )
+
+    st.caption(
+        "An alert indicates unusual activity, not a confirmed attack."
+    )
+
+    st.subheader("Activity timeline")
+    display_timeline(report)
+
     st.subheader("Window details")
-
     alerts_only = st.checkbox("Show only windows with alerts")
-    visible = report.loc[report["is_anomaly"]] if alerts_only else report
 
+    visible = report.loc[report["is_anomaly"]] if alerts_only else report
     st.dataframe(visible, use_container_width=True)
 
     st.download_button(
         "Download full CSV report",
         data=report.to_csv().encode("utf-8"),
         file_name="log_analysis_report.csv",
+        mime="text/csv",
+    )
+
+    st.subheader("Investigate a window")
+
+    if records is None:
+        st.info(
+            "Source messages were not saved for this older report. "
+            "Run a new analysis to enable investigation."
+        )
+        return
+
+    if visible.empty:
+        st.info(
+            "No windows match the filter. "
+            "Clear the alert filter to inspect ordinary activity."
+        )
+        return
+
+    selected_window = st.selectbox(
+        "Window start (UTC)",
+        options=list(visible.index),
+        format_func=lambda value: value.strftime(
+            "%Y-%m-%d %H:%M UTC"
+        ),
+    )
+
+    window_report = report.loc[selected_window]
+
+    st.write(f"Alert reason: {window_report['alert_reason']}")
+
+    related = records.loc[
+        records["window_utc"].eq(selected_window)
+    ].copy()
+
+    st.caption(
+        f"{len(related)} valid source records in this five-minute window. "
+        "These are related records, not an explanation of individual "
+        "feature contributions to the model score."
+    )
+
+    errors_only = st.checkbox("Show only error-level messages")
+    search = st.text_input("Search service or message")
+
+    filtered = related
+
+    if errors_only:
+        filtered = filtered.loc[filtered["priority"].le(3)]
+
+    if search:
+        matches = (
+            filtered["service"].str.contains(
+                search, case=False, regex=False, na=False
+            )
+            | filtered["message"].str.contains(
+                search, case=False, regex=False, na=False
+            )
+        )
+        filtered = filtered.loc[matches]
+
+    columns = ["timestamp_utc", "service", "level", "message"]
+
+    st.dataframe(
+        filtered[columns],
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    st.download_button(
+        "Download filtered window records",
+        data=filtered[columns].to_csv(index=False).encode("utf-8"),
+        file_name="window_records.csv",
         mime="text/csv",
     )
 
@@ -174,33 +232,32 @@ st.set_page_config(
 
 st.title("Log Anomaly Detector")
 st.write(
-    "Analyze Ubuntu journal logs to identify unusual activity "
-    "and repeated authentication failures."
+    "Analyze Ubuntu journal logs and investigate related events."
 )
 
 with st.expander("File requirements"):
     st.write(
-        "Upload two journalctl JSONL exports from the same Ubuntu host. "
-        "The reference should represent ordinary activity and contain "
+        "Upload two journalctl JSONL exports from the same host. "
+        "Reference logs should represent ordinary activity and contain "
         "at least 30 populated five-minute windows. Monitoring windows "
-        "must occur after all reference windows."
+        "must occur after the reference windows."
     )
-    st.write("HDFS benchmark files are not supported by this page.")
+    st.write(
+        "Valid monitoring messages are stored locally with the report "
+        "for later investigation. HDFS files are not supported here."
+    )
 
 with st.form("analysis_form"):
-    st.subheader("Upload logs")
     left, right = st.columns(2)
 
     with left:
         reference_file = st.file_uploader(
-            "Reference logs",
-            type=["jsonl"],
+            "Reference logs", type=["jsonl"]
         )
 
     with right:
         monitoring_file = st.file_uploader(
-            "Monitoring logs",
-            type=["jsonl"],
+            "Monitoring logs", type=["jsonl"]
         )
 
     submitted = st.form_submit_button(
@@ -210,8 +267,8 @@ with st.form("analysis_form"):
     )
 
 if submitted:
-    st.session_state.pop("analysis_result", None)
-    st.session_state.pop("report_title", None)
+    for key in ("analysis_result", "source_records", "report_title"):
+        st.session_state.pop(key, None)
 
     if reference_file is None or monitoring_file is None:
         st.warning("Please upload both files.")
@@ -232,15 +289,12 @@ if submitted:
                     )
 
                     report = analyze(args)
-
-                if report.empty:
-                    raise ValueError("No monitoring windows were found.")
+                    records = journal_records(monitoring_path)
 
                 reasons = []
 
                 for ml, auth in zip(
-                    report["ml_alert"],
-                    report["auth_alert"],
+                    report["ml_alert"], report["auth_alert"]
                 ):
                     if ml and auth:
                         reason = (
@@ -259,6 +313,7 @@ if submitted:
                 report["alert_reason"] = reasons
 
                 st.session_state["analysis_result"] = report
+                st.session_state["source_records"] = records
                 st.session_state["report_title"] = (
                     f"Current analysis: {monitoring_file.name}"
                 )
@@ -272,19 +327,19 @@ if submitted:
                     reference_file.name,
                     monitoring_file.name,
                     report,
+                    records,
                 )
             except (OSError, sqlite3.Error):
                 st.warning(
-                    "Analysis completed, but the report could not be "
-                    "saved to history. You can still download it."
+                    "Analysis completed, but could not be saved to history."
                 )
 
 st.divider()
 
 with st.expander("Analysis history", expanded=False):
     st.caption(
-        "The latest 100 analyses. Times are shown in UTC. "
-        "Older entries may contain summaries only."
+        "The latest 100 analyses. Older reports may not contain "
+        "source messages. Times are shown in UTC."
     )
 
     try:
@@ -299,15 +354,9 @@ with st.expander("Analysis history", expanded=False):
                 hide_index=True,
             )
 
-            available = history.loc[
-                history["report_available"].eq(1)
-            ]
+            available = history.loc[history["report_available"].eq(1)]
 
-            if available.empty:
-                st.info(
-                    "Run a new analysis to save your first full report."
-                )
-            else:
+            if not available.empty:
                 labels = {
                     int(row["id"]): (
                         f"#{row['id']} | {row['analysis_time_utc']} | "
@@ -323,10 +372,8 @@ with st.expander("Analysis history", expanded=False):
                 )
 
                 if st.button("Open saved report"):
-                    csv_text = load_report(selected_id)
-
                     saved = pd.read_csv(
-                        StringIO(csv_text),
+                        StringIO(load_report(selected_id)),
                         index_col="window_utc",
                         dtype={
                             "ml_alert": bool,
@@ -334,12 +381,12 @@ with st.expander("Analysis history", expanded=False):
                             "is_anomaly": bool,
                         },
                     )
-                    saved.index = pd.to_datetime(
-                        saved.index,
-                        utc=True,
-                    )
+                    saved.index = pd.to_datetime(saved.index, utc=True)
+
+                    records = parse_records(load_records(selected_id))
 
                     st.session_state["analysis_result"] = saved
+                    st.session_state["source_records"] = records
                     st.session_state["report_title"] = (
                         f"Saved analysis #{selected_id}"
                     )
@@ -351,7 +398,11 @@ if "analysis_result" in st.session_state:
     st.subheader(
         st.session_state.get("report_title", "Analysis results")
     )
-    display_report(st.session_state["analysis_result"])
+
+    display_report(
+        st.session_state["analysis_result"],
+        st.session_state.get("source_records"),
+    )
 
 with st.expander("How the analysis works"):
     st.write(
