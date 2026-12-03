@@ -12,8 +12,21 @@ from features import journal_features
 
 
 def analyze(args):
-    reference, skipped_reference = journal_features(args.reference)
-    current, skipped_current = journal_features(args.input)
+    try:
+        reference, skipped_reference = journal_features(args.reference)
+    except ValueError as error:
+        raise ValueError(
+            "Reference logs could not be processed. Upload a journalctl "
+            "JSONL export containing valid timestamps and priorities."
+        ) from error
+
+    try:
+        current, skipped_current = journal_features(args.input)
+    except ValueError as error:
+        raise ValueError(
+            "Monitoring logs could not be processed. Upload a journalctl "
+            "JSONL export containing valid timestamps and priorities."
+        ) from error
     if reference.index.max() >= current.index.min():
         raise ValueError("The input windows must start after the reference windows end")
     if len(reference) < 30:
