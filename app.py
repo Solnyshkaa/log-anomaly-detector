@@ -78,6 +78,27 @@ def display_report(report):
             "<br>Score: %{y:.6f}<extra></extra>"
         ),
     ))
+    authentication_alerts = report.loc[report["auth_alert"]]
+
+    fig.add_trace(go.Scatter(
+        x=authentication_alerts.index,
+        y=authentication_alerts["anomaly_score"],
+        mode="markers",
+        name="Authentication alert",
+        marker=dict(
+            symbol="diamond-open",
+            color="#7C3AED",
+            size=17,
+            line=dict(width=3),
+        ),
+        customdata=authentication_alerts[["failed_auth"]].to_numpy(),
+        hovertemplate=(
+            "%{x|%d %b %Y, %H:%M} UTC"
+            "<br>Authentication alert"
+            "<br>Failed authentication events: %{customdata[0]}"
+            "<br>Model score: %{y:.6f}<extra></extra>"
+        ),
+    ))
 
     upper = max(
         float(report["anomaly_score"].max()),
@@ -124,10 +145,10 @@ def display_report(report):
             "scrollZoom": True,
         },
     )
-
     st.caption(
-        "Red markers indicate scores above the model threshold. "
-        "Authentication alerts are listed separately in the table."
+        "Red circles indicate model alerts. Purple diamonds indicate "
+        "authentication rule alerts, plotted at the model score. "
+        "The dashed threshold applies only to model alerts."
     )
 
     st.subheader("Window details")
