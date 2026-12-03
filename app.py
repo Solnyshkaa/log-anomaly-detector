@@ -134,10 +134,64 @@ def display_report(report, records):
     st.caption(
         "An alert indicates unusual activity, not a confirmed attack."
     )
+    st.subheader("Activity overview")
 
-    st.subheader("Activity timeline")
-    display_timeline(report)
+    activity = go.Figure()
 
+    for column, label, color in [
+        ("errors", "Error-level events", "#EF4444"),
+        ("failed_auth", "Failed authentication events", "#7C3AED"),
+    ]:
+        activity.add_trace(go.Bar(
+            x=report.index,
+            y=report[column],
+            name=label,
+            marker_color=color,
+            hovertemplate=(
+                "%{x|%d %b %Y, %H:%M} UTC"
+                "<br>Events: %{y}<extra>%{fullData.name}</extra>"
+            ),
+        ))
+
+    activity.update_layout(
+        height=360,
+        barmode="group",
+        margin=dict(l=20, r=20, t=45, b=20),
+        legend=dict(orientation="h", y=1.15, x=0),
+        xaxis_title="Five-minute window start (UTC)",
+        yaxis_title="Number of events",
+    )
+
+    activity.update_xaxes(
+        tickformat="%H:%M",
+        type="date",
+    )
+
+    activity.update_yaxes(
+        rangemode="tozero",
+        dtick=1 if report[["errors", "failed_auth"]].max().max() < 10 else None,
+    )
+
+    if len(report) == 1:
+        moment = report.index[0]
+        activity.update_xaxes(range=[
+            moment - timedelta(minutes=5),
+            moment + timedelta(minutes=5),
+        ])
+
+    st.plotly_chart(
+        activity,
+        use_container_width=True,
+        config={"displaylogo": False},
+    )
+
+    st.caption(
+        "Counts describe recorded activity, not confirmed attacks. "
+        "A message may count as both an error and a failed authentication."
+    )
+
+    with st.expander("Model details", expanded=False):
+        display_timeline(report)
     st.subheader("Window details")
     alerts_only = st.checkbox("Show only windows with alerts")
 
